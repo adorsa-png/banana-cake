@@ -1,7 +1,7 @@
 # Disk Scheduling Simulator — System Design Plan
 
 **Status:** Design only. No implementation yet.
-**Stack:** JavaScript (Node.js), Express, React (Vite), SQLite + Prisma
+**Stack:** JavaScript (Node.js), Express, React (Vite), SQLite (better-sqlite3, raw SQL)
 **Architecture:** Modular monolith
 **Layers per module:** `entity` → `repository` → `service` → `controller` → `route`
 
@@ -25,10 +25,11 @@ The user supplies the disk geometry, the starting head position, the request que
 ## 2. Architecture Overview
 
 ```
-┌──────────────────────────────┐        HTTP/JSON        ┌───────────────────────────────────────┐
+┌──────────────────────────────┐  HTTP/JSON + CORS       ┌───────────────────────────────────────┐
 │  apps/web  (Vite + React SPA)│ ──────────────────────► │  apps/api  (Express)                  │
+│  origin: :5173               │  (cross-origin)         │  origin: :3000                        │
 │  - Simulation form           │ ◄────────────────────── │  routes → controller → service        │
-│  - Seek path chart           │                         │            → repository → Prisma      │
+│  - Seek path chart           │                         │            → repository → SQLite      │
 │  - History list              │                         │            → algorithms (pure)        │
 └──────────────────────────────┘                         └──────────────────┬────────────────────┘
                                                                              │
@@ -43,7 +44,7 @@ The user supplies the disk geometry, the starting head position, the request que
 
 1. Dependencies point **inward only**: `route → controller → service → repository`.
 2. Only `route` / `controller` / middleware may import `express`. `service` must be transport-agnostic.
-3. Only `repository` may import Prisma. Prisma row shapes never escape the repository — it maps rows to **entities**.
+3. Only `repository` may import the database driver (`better-sqlite3`) or run SQL. Raw row objects never escape the repository — it maps rows to **entities**.
 4. `entity` has zero imports from other layers; it holds the domain shape, invariants and validation schema.
 5. A module never imports another module's `repository` or `controller`. Cross-module calls go through that module's `service`.
 6. Pure algorithm functions take plain input and return plain output — no I/O, no DB, no Express.
@@ -60,21 +61,22 @@ banana-cake/
 ├─ apps/
 │  ├─ api/
 │  │  ├─ package.json
-│  │  ├─ .env.example                 # PORT, DATABASE_URL, CORS_ORIGIN, SEEK_RATE_MS
-│  │  ├─ prisma/
-│  │  │  ├─ schema.prisma
-│  │  │  └─ migrations/
+│  │  ├─ .env.example                 # PORT, DB_PATH, CORS_ORIGINS, SEEK_RATE_MS
 │  │  └─ src/
 │  │     ├─ server.js                 # binds port, graceful shutdown
 │  │     ├─ app.js                    # express app: json, cors, logger, routes, error handlers
 │  │     ├─ config/
 │  │     │  └─ index.js               # reads + validates env once
 │  │     ├─ db/
-│  │     │  └─ prisma.js              # single PrismaClient instance
+│  │     │  ├─ connection.js          # single better-sqlite3 Database instance (WAL, foreign_keys)
+│  │     │  ├─ migrate.js             # applies migrations/*.sql in order, tracked in _migrations
+│  │     │  └─ migrations/
+│  │     │     └─ 001_init.sql        # CREATE TABLE simulations + indexes
 │  │     ├─ middlewares/
+│  │     │  ├─ cors.js                # origin allow-list + preflight handling
 │  │     │  ├─ validate.js            # Zod schema → req.validated
 │  │     │  ├─ async-handler.js       # wraps async controllers
-│  │     │  ├─ error-handler.js       # AppError/Zod/Prisma → JSON envelope
+│  │     │  ├─ error-handler.js       # AppError/Zod/SQLite → JSON envelope
 │  │     │  ├─ not-found.js
 │  │     │  └─ request-logger.js
 │  │     ├─ routes/
@@ -86,7 +88,7 @@ banana-cake/
 │  │     └─ modules/
 │  │        └─ simulation/
 │  │           ├─ simulation.entity.js       # LAYER 1 — domain model + invariants + Zod schema
-│  │           ├─ simulation.repository.js   # LAYER 2 — Prisma access, row ⇄ entity mapping
+│  │           ├─ simulation.repository.js   # LAYER 2 — SQL via better-sqlite3, row ⇄ entity mapping
 │  │           ├─ simulation.service.js      # LAYER 3 — use cases, calls algorithms
 │  │           ├─ simulation.controller.js   # LAYER 4 — HTTP in/out only
 │  │           ├─ simulation.route.js        # LAYER 5 — Express router + middleware
@@ -98,7 +100,8 @@ banana-cake/
 │  │              └─ index.js                # runAlgorithm(algorithm, input) dispatch
 │  └─ web/
 │     ├─ package.json
-│     ├─ vite.config.js               # server.proxy '/api' → http://localhost:3000
+│     ├─ .env.example                 # VITE_API_BASE_URL=http://localhost:3000
+│     ├─ vite.config.js               # dev server on :5173, no proxy (CORS instead)
 │     ├─ index.html
 │     └─ src/
 │        ├─ main.jsx
@@ -162,7 +165,7 @@ The schema is exported from the entity file because it encodes the same invarian
 
 ## 5. Repository Layer
 
-Interface (all methods return entities, never Prisma rows):
+Interface (all methods return entities, never raw DB rows):
 
 ```js
 create(entity)                 // → entity
@@ -172,10 +175,12 @@ deleteById(id)                 // → boolean
 ```
 
 Implementation notes:
-- Only file importing `@prisma/client`.
-- `mapRow(row)` / `mapEntity(entity)` centralise JSON serialisation.
-- `requests` and `result` are stored as **TEXT containing JSON** (`JSON.stringify` on write, `JSON.parse` on read). Chosen deliberately: SQLite JSON support in Prisma is version-sensitive, and the columns are opaque payloads that are never queried by field.
+- Only file importing `better-sqlite3`. Queries use **prepared statements** with bound parameters (`?`) — never string-concatenated SQL.
+- `mapRow(row)` / `mapEntity(entity)` centralise JSON serialisation and snake_case column → camelCase entity field mapping.
+- `requests` and `result` are stored as **TEXT containing JSON** (`JSON.stringify` on write, `JSON.parse` on read); the columns are opaque payloads never queried by field.
+- `total` for `findMany` comes from a separate `SELECT COUNT(*)` with the same `WHERE` clause; `limit`/`offset` are clamped and bound as parameters.
 - No HTTP errors thrown here. `findById` returning `null` is not an error — the service decides.
+- `better-sqlite3` is synchronous, so service methods may be synchronous around repository calls; `async-handler` still wraps controllers to normalise any thrown error.
 
 ---
 
@@ -336,30 +341,47 @@ Decisions that must be explicit (they change the numbers):
 
 ---
 
-## 9. Data Model (SQLite + Prisma)
+## 9. Data Model (SQLite, raw SQL)
 
-```prisma
-model Simulation {
-  id             String   @id            // uuid v4
-  label          String?
-  algorithm      String                  // 'SSTF' | 'CSCAN'
-  diskSize       Int
-  initialHead    Int
-  direction      String?                 // 'UP' | 'DOWN' | null
-  requests       String                  // JSON array of ints
-  requestCount   Int
-  totalMovement  Int
-  averageSeek    Float
-  result         String                  // JSON: { serviceOrder, steps, metrics }
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+Schema lives in `src/db/migrations/001_init.sql` and is applied by `src/db/migrate.js` (runs on boot and via `npm run db:migrate`). No ORM.
 
-  @@index([createdAt])
-  @@index([algorithm, createdAt])
-}
+```sql
+CREATE TABLE IF NOT EXISTS simulations (
+  id             TEXT    PRIMARY KEY,          -- uuid v4, generated in app
+  label          TEXT,                         -- optional, <= 80 chars
+  algorithm      TEXT    NOT NULL CHECK (algorithm IN ('SSTF', 'CSCAN')),
+  disk_size      INTEGER NOT NULL CHECK (disk_size >= 2),
+  initial_head   INTEGER NOT NULL CHECK (initial_head >= 0 AND initial_head < disk_size),
+  direction      TEXT    CHECK (direction IN ('UP', 'DOWN')),
+  requests       TEXT    NOT NULL,             -- JSON array of ints
+  request_count  INTEGER NOT NULL,
+  total_movement INTEGER NOT NULL,
+  average_seek   REAL    NOT NULL,
+  result         TEXT    NOT NULL,             -- JSON: { serviceOrder, steps, metrics }
+  created_at     TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at     TEXT    NOT NULL,
+
+  CHECK (
+    (algorithm = 'CSCAN' AND direction IS NOT NULL) OR
+    (algorithm = 'SSTF'  AND direction IS NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS idx_simulations_created_at
+  ON simulations (created_at);
+
+CREATE INDEX IF NOT EXISTS idx_simulations_algorithm_created_at
+  ON simulations (algorithm, created_at);
 ```
 
-**ERD:** single entity, no relations. `requestCount`, `totalMovement` and `averageSeek` are duplicated out of the JSON `result` on purpose: they make the history list queryable and sortable without parsing every row.
+**Notes**
+- Timestamps are ISO-8601 UTC strings for consistent JSON output; `updated_at` is set by the application on write (SQLite has no auto-update column).
+- `CHECK` constraints mirror the entity invariants as defense in depth; Zod remains the primary validation and the source of 422 responses. A `CHECK` violation reaching the DB is a bug → mapped to 500 by the error handler.
+- `request_count`, `total_movement` and `average_seek` are denormalised out of the JSON `result` on purpose: they make the history list queryable and sortable without parsing every row.
+- `migrate.js` creates a `_migrations(name TEXT PRIMARY KEY, applied_at TEXT)` table, skips already-applied files, and runs each new file inside a transaction. SQL files are numbered and never edited after being applied.
+- Connection setup (`connection.js`): `PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`; DB file path from `DB_PATH` (default `./data/dev.db`), directory created if missing. Tests use `:memory:`.
+
+**ERD:** single entity, no relations.
 
 ---
 
@@ -373,7 +395,7 @@ model Simulation {
 
 **Chart:** `HeadMovementChart` is a small SVG polyline — x = step order, y = cylinder (inverted axis), with return jumps drawn dashed. No charting dependency required; Recharts is acceptable if preferred.
 
-**Config:** `vite.config.js` proxies `/api` to `http://localhost:3000` so the SPA needs no CORS in development; production build is served as static files or behind a reverse proxy.
+**Config:** the SPA calls the API **cross-origin** using `VITE_API_BASE_URL` (default `http://localhost:3000`) — no Vite dev proxy. The API's CORS middleware is what authorises `http://localhost:5173`. Production build is served as static files and the deployed web origin is added to the same allow-list.
 
 ---
 
@@ -385,10 +407,39 @@ model Simulation {
 | Validation | One Zod schema per module, applied by `validate` middleware before the controller |
 | Errors | `AppError` for expected failures; single `error-handler` maps everything to the envelope; stack traces logged, never returned |
 | Logging | Minimal request logger (method, path, status, ms); structured logging can replace it later |
-| CORS | `CORS_ORIGIN` from env, default `http://localhost:5173` |
+| CORS | Enabled on the API; `CORS_ORIGINS` allow-list from env, default `http://localhost:5173`. See §11.1 |
 | IDs | `crypto.randomUUID()` |
-| Shutdown | `SIGINT`/`SIGTERM` → close HTTP server → `prisma.$disconnect()` |
+| Shutdown | `SIGINT`/`SIGTERM` → close HTTP server → `db.close()` |
 | Type safety in JS | JSDoc typedefs on entities + Zod at the boundary (no TypeScript, per stack choice) |
+
+### 11.1 CORS Policy
+
+The React app (`http://localhost:5173`) and the Express API (`http://localhost:3000`) are separate origins, so CORS is enabled **explicitly** on the API rather than relying on a dev proxy.
+
+**Server side** — `middlewares/cors.js`, registered in `app.js` **before** the routers and before the error handler:
+
+| Setting | Value |
+|---|---|
+| `origin` | allow-list from `CORS_ORIGINS` (comma-separated), default `http://localhost:5173` |
+| `methods` | `GET, POST, DELETE, OPTIONS` |
+| `allowedHeaders` | `Content-Type, Accept` |
+| `exposedHeaders` | none |
+| `credentials` | `false` — no cookies or sessions in this app |
+| `maxAge` | `86400` (cache preflight for a day) |
+| `optionsSuccessStatus` | `204` |
+
+**Preflight:** `app.options('*', cors(corsOptions))` (or the `cors` middleware alone, which short-circuits `OPTIONS`) so every route answers `OPTIONS` without hitting the controller.
+
+**Rejected origin:** an origin not in the list gets **no** `Access-Control-Allow-Origin` header — the browser blocks it. The API does not throw for this, because a thrown CORS error would mask the real status of the request and leak nothing useful.
+
+**Rules that are easy to get wrong:**
+- Never combine `origin: '*'` with `credentials: true` — the browser rejects the response. Since `credentials` is `false`, the allow-list is still preferred over `*` so the policy is explicit and production-safe.
+- The error handler must run **after** CORS middleware, otherwise 4xx/5xx responses lose their CORS headers and the browser shows a misleading network error instead of the JSON error envelope.
+- 404s from `not-found.js` are also covered, because CORS is registered globally, not per-router.
+- A malformed JSON body (400 from `express.json`) still carries CORS headers for the same reason.
+- `CORS_ORIGINS` is parsed and validated at boot; an empty value is a startup error, not a silent `*`.
+
+**Client side:** `api/client.js` prefixes every request with `VITE_API_BASE_URL`, sets `Content-Type: application/json` on writes, and unwraps `{ data }` / throws on `{ error }`. Because the call is cross-origin, no Vite proxy entry exists and `vite.config.js` only configures the dev server port.
 
 ---
 
@@ -401,9 +452,9 @@ model Simulation {
 - Duplicates: `head 10, requests [10,10,20]` → two zero-distance steps.
 - Single request; request set entirely on one side (no wrap → `returnMovement = 0`); `direction DOWN` mirror case; head at `0` and at `diskSize - 1`.
 
-**Integration — service + repository** (temp SQLite file or in-memory): create → read back → delete; JSON round-trip of `requests`/`result`; not-found paths.
+**Integration — service + repository** (`:memory:` SQLite with migrations applied): create → read back → delete; JSON round-trip of `requests`/`result`; column ↔ entity mapping; not-found paths; `CHECK` constraints reject invalid rows inserted directly.
 
-**API — supertest:** 201 shape, 422 per invariant (bad range, missing direction for C-SCAN, direction present for SSTF, empty queue), 404, 204, list pagination/filtering.
+**API — supertest:** 201 shape, 422 per invariant (bad range, missing direction for C-SCAN, direction present for SSTF, empty queue), 404, 204, list pagination/filtering. CORS: an allowed `Origin` receives `Access-Control-Allow-Origin`, a disallowed origin does not, `OPTIONS` preflight returns `204`, and error responses still carry CORS headers.
 
 **Frontend:** component tests for the queue input and metrics card; one end-to-end happy path with mocked API.
 
@@ -411,7 +462,7 @@ model Simulation {
 
 ## 13. Build Order (when implementation starts)
 
-1. Workspace scaffolding, `config`, `prisma` schema + migration, `app.js`/`server.js`, health route.
+1. Workspace scaffolding, `config`, `db` connection + migration + `001_init.sql`, `app.js`/`server.js`, health route.
 2. `algorithms/` + unit tests — get the math provably correct before any HTTP exists.
 3. Entity + schema, repository, service, controller, route, module wiring; API tests.
 4. Vite app, API client, form + results, chart.
