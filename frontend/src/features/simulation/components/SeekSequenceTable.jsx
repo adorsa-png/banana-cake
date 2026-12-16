@@ -21,7 +21,7 @@ export function SeekSequenceTable({ result }) {
               <td>{step.to}</td>
               <td>{step.distance}</td>
               <td>{step.cumulative}</td>
-              <td>{step.type}</td>
+              <td className={`type-${step.type}`}>{step.type}</td>
             </tr>
           ))}
         </tbody>

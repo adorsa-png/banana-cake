@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   useDeleteSimulation,
   useSimulation,
@@ -15,10 +16,16 @@ export function HistoryPage() {
   const [algorithm, setAlgorithm] = useState('');
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState(null);
+  const detailRef = useRef(null);
 
   const listQuery = useSimulations({ algorithm: algorithm || undefined, limit: LIMIT, offset });
   const detailQuery = useSimulation(selectedId);
   const deleteMutation = useDeleteSimulation();
+
+  // The detail card sits below the list, so bring it into view once it loads.
+  useEffect(() => {
+    if (detailQuery.data) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [detailQuery.data]);
 
   function handleFilterChange(value) {
     setAlgorithm(value);
@@ -27,11 +34,17 @@ export function HistoryPage() {
   }
 
   function handleDelete(id) {
+    if (!window.confirm('Delete this saved simulation?')) return;
     deleteMutation.mutate(id, {
       onSuccess: () => {
         if (selectedId === id) setSelectedId(null);
       },
     });
+  }
+
+  function handlePage(nextOffset) {
+    setOffset(nextOffset);
+    setSelectedId(null);
   }
 
   const items = listQuery.data?.items ?? [];
@@ -56,7 +69,9 @@ export function HistoryPage() {
         {listQuery.isPending && <p className="muted">Loading...</p>}
         {listQuery.isError && <div className="error-box" role="alert">{listQuery.error.message}</div>}
         {listQuery.isSuccess && items.length === 0 && (
-          <p className="muted">No saved simulations yet.</p>
+          <p className="muted">
+            No saved simulations yet. <Link to="/">Run one first</Link>.
+          </p>
         )}
 
         {items.length > 0 && (
@@ -88,17 +103,29 @@ export function HistoryPage() {
                     <td>{formatNumber(item.totalMovement)}</td>
                     <td>{formatDate(item.createdAt)}</td>
                     <td>
-                      <button
-                        type="button"
-                        className="secondary small"
-                        disabled={deleteMutation.isPending}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          handleDelete(item.id);
-                        }}
-                      >
-                        Delete
-                      </button>
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="secondary small"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedId(item.id);
+                          }}
+                        >
+                          View
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary small"
+                          disabled={deleteMutation.isPending}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            handleDelete(item.id);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -113,7 +140,7 @@ export function HistoryPage() {
               type="button"
               className="secondary"
               disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - LIMIT))}
+              onClick={() => handlePage(Math.max(0, offset - LIMIT))}
             >
               Previous
             </button>
@@ -124,7 +151,7 @@ export function HistoryPage() {
               type="button"
               className="secondary"
               disabled={offset + LIMIT >= meta.total}
-              onClick={() => setOffset(offset + LIMIT)}
+              onClick={() => handlePage(offset + LIMIT)}
             >
               Next
             </button>
@@ -136,9 +163,9 @@ export function HistoryPage() {
       </section>
 
       {selectedId && (
-        <section className="card">
+        <section className="card" ref={detailRef}>
           <div className="history-head">
-            <h2>Detail</h2>
+            <h2>{detail?.label || 'Detail'}</h2>
             <button type="button" className="secondary small" onClick={() => setSelectedId(null)}>
               Close
             </button>
@@ -156,12 +183,14 @@ export function HistoryPage() {
               </p>
               <p className="requests-line">Requests: {detail.requests.join(', ')}</p>
               <ResultMetrics result={detail.result} />
-              <HeadMovementChart
-                result={detail.result}
-                initialHead={detail.initialHead}
-                diskSize={detail.diskSize}
-              />
-              <SeekSequenceTable result={detail.result} />
+              <div className="result-detail">
+                <HeadMovementChart
+                  result={detail.result}
+                  initialHead={detail.initialHead}
+                  diskSize={detail.diskSize}
+                />
+                <SeekSequenceTable result={detail.result} />
+              </div>
             </>
           )}
         </section>

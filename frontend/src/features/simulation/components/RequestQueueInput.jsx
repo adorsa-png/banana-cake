@@ -1,59 +1,73 @@
-import { useState } from 'react';
-import { parseInteger } from '../lib/validate.js';
+import { useRef, useState } from 'react';
+import { parseInteger, parseRequestTokens } from '../lib/validate.js';
 
 export function RequestQueueInput({ requests, diskSize, error, onChange }) {
   const [value, setValue] = useState('');
   const [inputError, setInputError] = useState('');
+  const inputRef = useRef(null);
 
-  function addRequest(event) {
-    event.preventDefault();
-    const cylinder = parseInteger(value);
-    const max = parseInteger(diskSize);
-    const maxValid = max !== null && max >= 2;
-
-    if (cylinder === null || cylinder < 0 || (maxValid && cylinder > max - 1)) {
+  function addRequests() {
+    const cylinders = parseRequestTokens(value, diskSize);
+    if (!cylinders) {
+      const max = parseInteger(diskSize);
       setInputError(
-        maxValid
-          ? `Enter an integer between 0 and ${max - 1}.`
-          : 'Enter a non-negative integer cylinder.',
+        max !== null && max >= 2
+          ? `Enter one or more integers between 0 and ${max - 1}, separated by commas or spaces.`
+          : 'Enter non-negative integer cylinders, separated by commas or spaces.',
       );
       return;
     }
 
-    onChange([...requests, cylinder]);
+    onChange([...requests, ...cylinders]);
     setValue('');
     setInputError('');
+    inputRef.current?.focus();
   }
 
   return (
     <div className="queue-input">
-      <form className="queue-add" onSubmit={addRequest}>
+      <div className="queue-add">
         <label className="field">
-          <span>Add request cylinder</span>
+          <span>
+            Request queue <span className="queue-count">· {requests.length}</span>
+          </span>
           <input
-            type="number"
-            min="0"
+            ref={inputRef}
+            type="text"
             value={value}
-            placeholder="e.g. 98"
-            onChange={(e) => setValue(e.target.value)}
+            placeholder="e.g. 98, 183, 37"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={Boolean(inputError || error)}
+            aria-describedby="request-queue-help"
+            onChange={(e) => {
+              setValue(e.target.value);
+              setInputError('');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addRequests();
+              }
+            }}
           />
         </label>
-        <button type="submit">Add</button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={requests.length === 0}
-          onClick={() => onChange([])}
-        >
-          Clear
+        <button type="button" className="secondary" onClick={addRequests}>
+          Add
         </button>
-      </form>
-      {(inputError || error) && <small className="field-error">{inputError || error}</small>}
+      </div>
+      {(inputError || error) && (
+        <small className="field-error" role="alert">
+          {inputError || error}
+        </small>
+      )}
 
-      <div className="chips" aria-label="Request queue">
-        {requests.length === 0 && <span className="muted">No requests queued yet.</span>}
+      <ul className="chips" aria-label="Request queue">
+        {requests.length === 0 && (
+          <li className="queue-empty">No requests queued yet. Add a cylinder above.</li>
+        )}
         {requests.map((request, index) => (
-          <span className="chip" key={index}>
+          <li className="chip" key={index}>
             {request}
             <button
               type="button"
@@ -62,10 +76,18 @@ export function RequestQueueInput({ requests, diskSize, error, onChange }) {
             >
               ×
             </button>
-          </span>
+          </li>
         ))}
+      </ul>
+
+      <div className="queue-foot">
+        <small className="muted" id="request-queue-help">
+          Separate with commas or spaces
+        </small>
+        <button type="button" className="link" disabled={requests.length === 0} onClick={() => onChange([])}>
+          Clear all
+        </button>
       </div>
-      <small className="muted">{requests.length} request(s) queued (duplicates count separately).</small>
     </div>
   );
 }

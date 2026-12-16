@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { parseInteger, validateSimulationInput } from './validate.js';
+import { parseInteger, parseRequestTokens, validateSimulationInput } from './validate.js';
 
 const base = {
   label: '  Demo  ',
@@ -16,6 +16,16 @@ describe('parseInteger', () => {
     expect(parseInteger('4.5')).toBeNull();
     expect(parseInteger('abc')).toBeNull();
     expect(parseInteger('')).toBeNull();
+  });
+});
+
+describe('parseRequestTokens', () => {
+  test('parses comma- and space-separated cylinders within disk size', () => {
+    expect(parseRequestTokens('98, 183 37', '200')).toEqual([98, 183, 37]);
+    expect(parseRequestTokens('  ', '200')).toBeNull();
+    expect(parseRequestTokens('10, 200', '200')).toBeNull();
+    expect(parseRequestTokens('10, 4.5', '200')).toBeNull();
+    expect(parseRequestTokens('-1', '200')).toBeNull();
   });
 });
 

@@ -7,6 +7,25 @@ export function parseInteger(value) {
   return Number(text);
 }
 
+// Accepts one or many cylinders separated by commas/whitespace; returns null if any token is invalid.
+export function parseRequestTokens(text, diskSize) {
+  const tokens = String(text ?? '')
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+
+  const max = parseInteger(diskSize);
+  const maxValid = max !== null && max >= 2;
+  const cylinders = [];
+
+  for (const token of tokens) {
+    const cylinder = parseInteger(token);
+    if (cylinder === null || cylinder < 0 || (maxValid && cylinder > max - 1)) return null;
+    cylinders.push(cylinder);
+  }
+  return cylinders;
+}
+
 export function validateSimulationInput(form) {
   const errors = {};
 
