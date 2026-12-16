@@ -1,0 +1,17 @@
+{
+  "name": "banana-cake-api",
+  "version": "1.0.0",
+  "description": "Disk Scheduling Simulator API (root = backend; frontend lives in frontend/)",
+  "private": true,
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "db:migrate": "node src/db/migrate.js",
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,7 +1,7 @@
 # Disk Scheduling Simulator — System Design Plan
 
 **Status:** Design only. No implementation yet.
-**Stack:** JavaScript (Node.js), Express, React (Vite), SQLite (better-sqlite3, raw SQL)
+**Stack:** JavaScript (Node.js), Express, React (Vite), SQLite (better-sqlite3, raw SQL), Zod (validation)
 **Architecture:** Modular monolith
 **Layers per module:** `entity` → `repository` → `service` → `controller` → `route`
 
@@ -26,7 +26,7 @@ The user supplies the disk geometry, the starting head position, the request que
 
 ```
 ┌──────────────────────────────┐  HTTP/JSON + CORS       ┌───────────────────────────────────────┐
-│  apps/web  (Vite + React SPA)│ ──────────────────────► │  apps/api  (Express)                  │
+│ frontend (Vite + React SPA)  │ ──────────────────────► │  root  (Express API)                  │
 │  origin: :5173               │  (cross-origin)         │  origin: :3000                        │
 │  - Simulation form           │ ◄────────────────────── │  routes → controller → service        │
 │  - Seek path chart           │                         │            → repository → SQLite      │
@@ -55,80 +55,75 @@ The user supplies the disk geometry, the starting head position, the request que
 
 ```
 banana-cake/
-├─ package.json                       # npm workspaces: apps/*
+├─ package.json                       # backend API package (root)
+├─ .env.example                       # PORT, DB_PATH, CORS_ORIGINS, SEEK_RATE_MS
 ├─ docs/
 │  └─ system-design.md                # this document
-├─ apps/
-│  ├─ api/
-│  │  ├─ package.json
-│  │  ├─ .env.example                 # PORT, DB_PATH, CORS_ORIGINS, SEEK_RATE_MS
-│  │  └─ src/
-│  │     ├─ server.js                 # binds port, graceful shutdown
-│  │     ├─ app.js                    # express app: json, cors, logger, routes, error handlers
-│  │     ├─ config/
-│  │     │  └─ index.js               # reads + validates env once
-│  │     ├─ db/
-│  │     │  ├─ connection.js          # single better-sqlite3 Database instance (WAL, foreign_keys)
-│  │     │  ├─ migrate.js             # applies migrations/*.sql in order, tracked in _migrations
-│  │     │  └─ migrations/
-│  │     │     └─ 001_init.sql        # CREATE TABLE simulations + indexes
-│  │     ├─ middlewares/
-│  │     │  ├─ cors.js                # origin allow-list + preflight handling
-│  │     │  ├─ validate.js            # Zod schema → req.validated
-│  │     │  ├─ async-handler.js       # wraps async controllers
-│  │     │  ├─ error-handler.js       # AppError/Zod/SQLite → JSON envelope
-│  │     │  ├─ not-found.js
-│  │     │  └─ request-logger.js
-│  │     ├─ routes/
-│  │     │  └─ index.js               # mounts /api/v1/... module routers
-│  │     ├─ shared/
-│  │     │  ├─ errors/app-error.js    # AppError(statusCode, code, message)
-│  │     │  ├─ http/response.js       # ok(), created(), noContent()
-│  │     │  └─ utils/id.js            # crypto.randomUUID wrapper
-│  │     └─ modules/
-│  │        └─ simulation/
-│  │           ├─ simulation.entity.js       # LAYER 1 — domain model + invariants + Zod schema
-│  │           ├─ simulation.repository.js   # LAYER 2 — SQL via better-sqlite3, row ⇄ entity mapping
-│  │           ├─ simulation.service.js      # LAYER 3 — use cases, calls algorithms
-│  │           ├─ simulation.controller.js   # LAYER 4 — HTTP in/out only
-│  │           ├─ simulation.route.js        # LAYER 5 — Express router + middleware
-│  │           ├─ simulation.module.js       # composition root: repo → service → controller → router
-│  │           └─ algorithms/
-│  │              ├─ sstf.js
-│  │              ├─ cscan.js
-│  │              ├─ metrics.js              # shared metric derivation from a step list
-│  │              └─ index.js                # runAlgorithm(algorithm, input) dispatch
-│  └─ web/
-│     ├─ package.json
-│     ├─ .env.example                 # VITE_API_BASE_URL=http://localhost:3000
-│     ├─ vite.config.js               # dev server on :5173, no proxy (CORS instead)
-│     ├─ index.html
-│     └─ src/
-│        ├─ main.jsx
-│        ├─ App.jsx                   # layout + router
-│        ├─ api/
-│        │  ├─ client.js              # fetch wrapper, unwraps { data } / { error }
-│        │  └─ simulation.api.js      # create/list/get/remove/compare
-│        ├─ features/
-│        │  └─ simulation/
-│        │     ├─ pages/
-│        │     │  ├─ SimulationPage.jsx
-│        │     │  └─ HistoryPage.jsx
-│        │     ├─ components/
-│        │     │  ├─ DiskConfigForm.jsx      # diskSize, initialHead, direction
-│        │     │  ├─ RequestQueueInput.jsx   # add/remove/clear cylinder chips
-│        │     │  ├─ AlgorithmToggle.jsx
-│        │     │  ├─ ResultMetrics.jsx       # totals, averages, comparison delta
-│        │     │  ├─ SeekSequenceTable.jsx   # order, from, to, distance, cumulative
-│        │     │  └─ HeadMovementChart.jsx   # SVG polyline: cylinder vs step
-│        │     ├─ hooks/
-│        │     │  └─ useSimulations.js       # TanStack Query wrappers
-│        │     └─ lib/format.js
-│        └─ styles/
-└─ tests/  (or co-located *.test.js per layer)
+├─ src/                               # BACKEND (Express API)
+│  ├─ server.js                       # binds port, graceful shutdown
+│  ├─ app.js                          # express app: json, cors, logger, routes, error handlers
+│  ├─ config/
+│  │  └─ index.js                     # reads + validates env once
+│  ├─ db/
+│  │  ├─ connection.js                # single better-sqlite3 Database instance (WAL, foreign_keys)
+│  │  ├─ migrate.js                   # applies migrations/*.sql in order, tracked in _migrations
+│  │  └─ migrations/
+│  │     └─ 001_init.sql              # CREATE TABLE simulations + indexes
+│  ├─ middlewares/
+│  │  ├─ cors.js                      # origin allow-list + preflight handling
+│  │  ├─ validate.js                  # Zod schema → req.validated
+│  │  ├─ error-handler.js             # AppError/Zod/SQLite → JSON envelope
+│  │  ├─ not-found.js
+│  │  └─ request-logger.js
+│  ├─ routes/
+│  │  └─ index.js                     # mounts /api/v1/... module routers
+│  ├─ app-error.js                    # AppError(statusCode, code, message)
+│  └─ modules/
+│     └─ simulation/
+│        ├─ simulation.entity.js       # LAYER 1 — domain model + invariants + Zod schema
+│        ├─ simulation.repository.js   # LAYER 2 — SQL via better-sqlite3, row ⇄ entity mapping
+│        ├─ simulation.service.js      # LAYER 3 — use cases, calls algorithms
+│        ├─ simulation.controller.js   # LAYER 4 — HTTP in/out only
+│        ├─ simulation.route.js        # LAYER 5 — Express router + middleware
+│        ├─ simulation.module.js       # composition root: repo → service → controller → router
+│        └─ algorithms/
+│           ├─ sstf.js
+│           ├─ cscan.js
+│           ├─ metrics.js              # shared metric derivation from a step list
+│           └─ index.js                # runAlgorithm(algorithm, input) dispatch
+├─ frontend/                          # FRONTEND (Vite + React SPA)
+│  ├─ package.json
+│  ├─ .env.example                    # VITE_API_BASE_URL=http://localhost:3000
+│  ├─ vite.config.js                  # dev server on :5173, no proxy (CORS instead)
+│  ├─ index.html
+│  └─ src/
+│     ├─ main.jsx
+│     ├─ App.jsx                      # layout + router
+│     ├─ api/
+│     │  ├─ client.js                 # fetch wrapper, unwraps { data } / { error }
+│     │  └─ simulation.api.js         # create/list/get/remove/compare
+│     ├─ features/
+│     │  └─ simulation/
+│     │     ├─ pages/
+│     │     │  ├─ SimulationPage.jsx
+│     │     │  └─ HistoryPage.jsx
+│     │     ├─ components/
+│     │     │  ├─ DiskConfigForm.jsx      # diskSize, initialHead, direction
+│     │     │  ├─ RequestQueueInput.jsx   # add/remove/clear cylinder chips
+│     │     │  ├─ AlgorithmToggle.jsx
+│     │     │  ├─ ResultMetrics.jsx       # totals, averages, comparison delta
+│     │     │  ├─ SeekSequenceTable.jsx   # order, from, to, distance, cumulative
+│     │     │  └─ HeadMovementChart.jsx   # SVG polyline: cylinder vs step
+│     │     ├─ hooks/
+│     │     │  └─ useSimulations.js       # TanStack Query wrappers
+│     │     └─ lib/format.js
+│     └─ styles/
+└─ tests/                             # node:test suites for the backend
 ```
 
 **Adding a second module** (e.g. `preset` or `auth`) means creating a sibling folder with the same five files plus a `*.module.js`, then mounting its router in `routes/index.js`. Nothing else changes.
+
+**Repository layout:** the repo root is the backend API package (`package.json`, `src/`, `tests/`); the UI lives in `frontend/` as a separate Vite app.
 
 ---
 
@@ -180,7 +175,7 @@ Implementation notes:
 - `requests` and `result` are stored as **TEXT containing JSON** (`JSON.stringify` on write, `JSON.parse` on read); the columns are opaque payloads never queried by field.
 - `total` for `findMany` comes from a separate `SELECT COUNT(*)` with the same `WHERE` clause; `limit`/`offset` are clamped and bound as parameters.
 - No HTTP errors thrown here. `findById` returning `null` is not an error — the service decides.
-- `better-sqlite3` is synchronous, so service methods may be synchronous around repository calls; `async-handler` still wraps controllers to normalise any thrown error.
+- `better-sqlite3` is synchronous, so service methods and controllers are synchronous around repository calls.
 
 ---
 
@@ -210,7 +205,7 @@ compare(input)               // compute both algorithms, persist nothing
 
 **Controller** — HTTP only: read `req.validated`, call service, choose status code, shape the envelope. No business rules.
 
-**Route** — `express.Router()`, attaches `validate(schema, 'body'|'query'|'params')` and `asyncHandler`, delegates to controller. The module exports the router; `routes/index.js` mounts it.
+**Route** — `express.Router()`, attaches `validate(schema, 'body'|'query'|'params')`, delegates to controller. The module exports the router; `routes/index.js` mounts it.
 
 ### REST API — `/api/v1`
 
@@ -409,7 +404,7 @@ CREATE INDEX IF NOT EXISTS idx_simulations_algorithm_created_at
 | Logging | Minimal request logger (method, path, status, ms); structured logging can replace it later |
 | CORS | Enabled on the API; `CORS_ORIGINS` allow-list from env, default `http://localhost:5173`. See §11.1 |
 | IDs | `crypto.randomUUID()` |
-| Shutdown | `SIGINT`/`SIGTERM` → close HTTP server → `db.close()` |
+| Shutdown | Process exit (localhost dev server) |
 | Type safety in JS | JSDoc typedefs on entities + Zod at the boundary (no TypeScript, per stack choice) |
 
 ### 11.1 CORS Policy
