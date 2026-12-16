@@ -112,42 +112,67 @@ export function SimulationPage() {
 
   return (
     <div className="page">
-      <section className="card">
-        <h2>Configure simulation</h2>
+      <section className="card config-card" aria-labelledby="config-title">
+        <div className="card-head">
+          <h2 id="config-title">Configure simulation</h2>
+        </div>
         <form className="config-form" onSubmit={handleSubmit}>
-          <div className="config-col">
-            <div className="field">
-              <span>Algorithm</span>
-              <AlgorithmToggle value={form.algorithm} onChange={(value) => handleChange('algorithm', value)} />
+          <div className="config-columns">
+            <div className="config-col">
+              <div className="config-section">
+                <h3 className="section-label">
+                  <span className="step-num">01</span> Algorithm
+                </h3>
+                <AlgorithmToggle value={form.algorithm} onChange={(value) => handleChange('algorithm', value)} />
+              </div>
+              <div className="config-section">
+                <h3 className="section-label">
+                  <span className="step-num">02</span> Disk geometry
+                </h3>
+                <DiskConfigForm form={form} errors={errors} onChange={handleChange} />
+              </div>
+              <div className="config-section">
+                <h3 className="section-label">
+                  <span className="step-num">03</span> Run details
+                </h3>
+                <label className="field">
+                  <span>
+                    Label <span className="optional">optional</span>
+                  </span>
+                  <input
+                    type="text"
+                    value={form.label}
+                    maxLength={80}
+                    placeholder="e.g. Lecture example"
+                    aria-invalid={Boolean(errors.label)}
+                    onChange={(e) => handleChange('label', e.target.value)}
+                  />
+                {errors.label && <small className="field-error">{errors.label}</small>}
+                </label>
+              </div>
             </div>
-            <DiskConfigForm form={form} errors={errors} onChange={handleChange} />
-            <label className="field">
-              <span>Label (optional)</span>
-              <input
-                type="text"
-                value={form.label}
-                maxLength={80}
-                placeholder="e.g. Lecture example"
-                onChange={(e) => handleChange('label', e.target.value)}
-              />
-              {errors.label && <small className="field-error">{errors.label}</small>}
-            </label>
+            <div className="config-col">
+              <div className="config-section">
+                <h3 className="section-label">
+                  <span className="step-num">04</span> Request queue
+                </h3>
+                <RequestQueueInput
+                  requests={form.requests}
+                  diskSize={form.diskSize}
+                  error={errors.requests}
+                  onChange={(requests) => handleChange('requests', requests)}
+                />
+              </div>
+            </div>
           </div>
-          <div className="config-col">
-            <RequestQueueInput
-              requests={form.requests}
-              diskSize={form.diskSize}
-              error={errors.requests}
-              onChange={(requests) => handleChange('requests', requests)}
-            />
-            <div className="actions">
+          <div className="actions">
+            <div className="actions-row">
               <button type="submit" disabled={busy}>
                 {createMutation.isPending ? 'Running...' : 'Run simulation'}
               </button>
               <button type="button" className="secondary" disabled={busy} onClick={handleCompare}>
                 {compareMutation.isPending ? 'Comparing...' : 'Compare both'}
               </button>
-              <small className="hint">Compare runs both algorithms without saving to history.</small>
             </div>
           </div>
         </form>
@@ -157,13 +182,24 @@ export function SimulationPage() {
 
       <div ref={resultsRef} className="result-anchor">
         {result && (
-          <section className="card">
+          <section className="card result-card">
             <div className="result-head">
               <h2>
                 {result.label || 'Result'} — {result.algorithm}
                 {result.direction ? ` (${result.direction})` : ''}
               </h2>
-              <span className="status-pill saved">Saved to history</span>
+              <div className="result-head-actions">
+                <span className="status-pill saved">Saved to history</span>
+                <button
+                  type="button"
+                  className="close-button"
+                  aria-label="Close saved result"
+                  title="Close result"
+                  onClick={() => setResult(null)}
+                >
+                  ×
+                </button>
+              </div>
             </div>
             <p className="muted">
               Disk size {result.diskSize}, initial head {result.initialHead}, requests:{' '}
@@ -178,10 +214,21 @@ export function SimulationPage() {
         )}
 
         {compared && (
-          <section className="card">
+          <section className="card result-card">
             <div className="result-head">
               <h2>Comparison</h2>
-              <span className="status-pill unsaved">Not saved</span>
+              <div className="result-head-actions">
+                <span className="status-pill unsaved">Not saved</span>
+                <button
+                  type="button"
+                  className="close-button"
+                  aria-label="Close comparison"
+                  title="Close comparison"
+                  onClick={() => setCompared(null)}
+                >
+                  ×
+                </button>
+              </div>
             </div>
             <p className="delta-summary">
               C-SCAN vs SSTF: total movement{' '}

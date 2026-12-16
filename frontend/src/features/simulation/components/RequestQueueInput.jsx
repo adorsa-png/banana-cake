@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { parseInteger, parseRequestTokens } from '../lib/validate.js';
 
 export function RequestQueueInput({ requests, diskSize, error, onChange }) {
@@ -6,7 +6,11 @@ export function RequestQueueInput({ requests, diskSize, error, onChange }) {
   const [inputError, setInputError] = useState('');
   const inputRef = useRef(null);
 
+  // A stale range message must not survive a disk size change.
+  useEffect(() => setInputError(''), [diskSize]);
+
   function addRequests() {
+    if (!value.trim()) return;
     const cylinders = parseRequestTokens(value, diskSize);
     if (!cylinders) {
       const max = parseInteger(diskSize);
@@ -28,9 +32,7 @@ export function RequestQueueInput({ requests, diskSize, error, onChange }) {
     <div className="queue-input">
       <div className="queue-add">
         <label className="field">
-          <span>
-            Request queue <span className="queue-count">· {requests.length}</span>
-          </span>
+          <span>Add cylinders</span>
           <input
             ref={inputRef}
             type="text"
@@ -39,7 +41,6 @@ export function RequestQueueInput({ requests, diskSize, error, onChange }) {
             autoComplete="off"
             spellCheck={false}
             aria-invalid={Boolean(inputError || error)}
-            aria-describedby="request-queue-help"
             onChange={(e) => {
               setValue(e.target.value);
               setInputError('');
@@ -62,10 +63,15 @@ export function RequestQueueInput({ requests, diskSize, error, onChange }) {
         </small>
       )}
 
+      <div className="queue-foot">
+        <span className="queue-count">{requests.length} queued</span>
+        <button type="button" className="link" disabled={requests.length === 0} onClick={() => onChange([])}>
+          Clear all
+        </button>
+      </div>
+
       <ul className="chips" aria-label="Request queue">
-        {requests.length === 0 && (
-          <li className="queue-empty">No requests queued yet. Add a cylinder above.</li>
-        )}
+        {requests.length === 0 && <li className="queue-empty">No requests yet.</li>}
         {requests.map((request, index) => (
           <li className="chip" key={index}>
             {request}
@@ -79,15 +85,6 @@ export function RequestQueueInput({ requests, diskSize, error, onChange }) {
           </li>
         ))}
       </ul>
-
-      <div className="queue-foot">
-        <small className="muted" id="request-queue-help">
-          Separate with commas or spaces
-        </small>
-        <button type="button" className="link" disabled={requests.length === 0} onClick={() => onChange([])}>
-          Clear all
-        </button>
-      </div>
     </div>
   );
 }

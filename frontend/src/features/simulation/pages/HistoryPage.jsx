@@ -17,15 +17,23 @@ export function HistoryPage() {
   const [offset, setOffset] = useState(0);
   const [selectedId, setSelectedId] = useState(null);
   const detailRef = useRef(null);
+  const scrolledId = useRef(null);
 
   const listQuery = useSimulations({ algorithm: algorithm || undefined, limit: LIMIT, offset });
   const detailQuery = useSimulation(selectedId);
   const deleteMutation = useDeleteSimulation();
 
-  // The detail card sits below the list, so bring it into view once it loads.
+  // The detail card sits below the list: scroll to it once per selection, not on every refetch.
   useEffect(() => {
-    if (detailQuery.data) detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [detailQuery.data]);
+    if (!selectedId) {
+      scrolledId.current = null;
+      return;
+    }
+    if (!detailQuery.data || scrolledId.current === selectedId) return;
+    scrolledId.current = selectedId;
+    detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    detailRef.current?.focus({ preventScroll: true });
+  }, [selectedId, detailQuery.data]);
 
   function handleFilterChange(value) {
     setAlgorithm(value);
@@ -163,9 +171,9 @@ export function HistoryPage() {
       </section>
 
       {selectedId && (
-        <section className="card" ref={detailRef}>
+        <section className="card" ref={detailRef} tabIndex={-1}>
           <div className="history-head">
-            <h2>{detail?.label || 'Detail'}</h2>
+            <h2>{detail?.label ? `Detail — ${detail.label}` : 'Detail'}</h2>
             <button type="button" className="secondary small" onClick={() => setSelectedId(null)}>
               Close
             </button>

@@ -1,19 +1,17 @@
-import { createSimulation } from './simulation.entity.js';
+import { Simulation } from './simulation.entity.js';
 
-export function createSimulationRepository(db) {
-  const insert = db.prepare(`
-    INSERT INTO simulations (
-      id, label, algorithm, disk_size, initial_head, direction,
-      requests, request_count, total_movement, average_seek,
-      result, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const selectById = db.prepare('SELECT * FROM simulations WHERE id = ?');
-  const deleteById = db.prepare('DELETE FROM simulations WHERE id = ?');
+export class SimulationRepository {
+  #db;
 
-  function mapRow(row) {
+  // storing the database connection
+  constructor(db) {
+    this.#db = db;
+  }
+
+  // reading a row and turning it into an entity
+  #mapRow(row) {
     if (!row) return null;
-    return createSimulation({
+    return new Simulation({
       id: row.id,
       label: row.label,
       algorithm: row.algorithm,
@@ -26,48 +24,59 @@ export function createSimulationRepository(db) {
     });
   }
 
-  return {
-    create(entity) {
-      const now = new Date().toISOString();
-      insert.run(
-        entity.id,
-        entity.label,
-        entity.algorithm,
-        entity.diskSize,
-        entity.initialHead,
-        entity.direction,
-        JSON.stringify(entity.requests),
-        entity.requests.length,
-        entity.result.metrics.totalMovement,
-        entity.result.metrics.averageSeek,
-        JSON.stringify(entity.result),
-        entity.createdAt,
-        now,
-      );
-      return entity;
-    },
+  // creating the data
+  create(entity) {
+    const insert = this.#db.prepare(`
+      INSERT INTO simulations (
+        id, label, algorithm, disk_size, initial_head, direction,
+        requests, request_count, total_movement, average_seek,
+        result, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    const now = new Date().toISOString();
+    insert.run(
+      entity.id,
+      entity.label,
+      entity.algorithm,
+      entity.diskSize,
+      entity.initialHead,
+      entity.direction,
+      JSON.stringify(entity.requests),
+      entity.requests.length,
+      entity.result.metrics.totalMovement,
+      entity.result.metrics.averageSeek,
+      JSON.stringify(entity.result),
+      entity.createdAt,
+      now,
+    );
+    return entity;
+  }
 
-    findById(id) {
-      return mapRow(selectById.get(id));
-    },
+  // reading one record by id
+  findById(id) {
+    const selectById = this.#db.prepare('SELECT * FROM simulations WHERE id = ?');
+    return this.#mapRow(selectById.get(id));
+  }
 
-    findMany({ algorithm, limit = 20, offset = 0 } = {}) {
-      const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-      const safeOffset = Math.max(Number(offset) || 0, 0);
+  // reading the list of records
+  findMany({ algorithm, limit = 20, offset = 0 } = {}) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const safeOffset = Math.max(Number(offset) || 0, 0);
 
-      const where = algorithm ? 'WHERE algorithm = ?' : '';
-      const params = algorithm ? [algorithm] : [];
+    const where = algorithm ? 'WHERE algorithm = ?' : '';
+    const params = algorithm ? [algorithm] : [];
 
-      const { total } = db.prepare(`SELECT COUNT(*) AS total FROM simulations ${where}`).get(...params);
-      const rows = db
-        .prepare(`SELECT * FROM simulations ${where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
-        .all(...params, safeLimit, safeOffset);
+    const { total } = this.#db.prepare(`SELECT COUNT(*) AS total FROM simulations ${where}`).get(...params);
+    const rows = this.#db
+      .prepare(`SELECT * FROM simulations ${where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
+      .all(...params, safeLimit, safeOffset);
 
-      return { items: rows.map(mapRow), total };
-    },
+    return { items: rows.map((row) => this.#mapRow(row)), total };
+  }
 
-    deleteById(id) {
-      return deleteById.run(id).changes > 0;
-    },
-  };
+  // deleting the data
+  deleteById(id) {
+    const deleteById = this.#db.prepare('DELETE FROM simulations WHERE id = ?');
+    return deleteById.run(id).changes > 0;
+  }
 }

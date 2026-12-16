@@ -136,7 +136,7 @@ export const ALGORITHM = Object.freeze({ SSTF: 'SSTF', CSCAN: 'CSCAN' });
 export const DIRECTION = Object.freeze({ UP: 'UP', DOWN: 'DOWN' }); // UP = toward higher cylinders
 
 // Domain object returned upward through every layer
-createSimulation({ id, label, algorithm, diskSize, initialHead, direction, requests, result, createdAt })
+new Simulation({ id, label, algorithm, diskSize, initialHead, direction, requests, result, createdAt })
 ```
 
 ### Invariants

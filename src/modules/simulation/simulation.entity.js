@@ -13,6 +13,7 @@ const baseInputFields = {
   requests: z.array(z.number().int('Each request must be an integer')).min(1, 'At least one request is required').max(1_000, 'At most 1000 requests are allowed'),
 };
 
+// checking the head and requests fit inside the disk
 function addGeometryChecks(schema) {
   return schema.superRefine((input, ctx) => {
     if (input.initialHead > input.diskSize - 1) {
@@ -35,6 +36,7 @@ function addGeometryChecks(schema) {
   });
 }
 
+// checking the create input and direction rules
 export const createSimulationSchema = addGeometryChecks(
   z
     .object({
@@ -60,6 +62,7 @@ export const createSimulationSchema = addGeometryChecks(
     }),
 );
 
+// checking the compare input
 export const compareSimulationSchema = addGeometryChecks(
   z.object({
     ...baseInputFields,
@@ -67,16 +70,19 @@ export const compareSimulationSchema = addGeometryChecks(
   }),
 );
 
+// checking the list query numbers
 export const listSimulationsQuerySchema = z.object({
   algorithm: algorithmSchema.optional(),
   limit: z.coerce.number().int('limit must be an integer').min(1, 'limit must be >= 1').max(100, 'limit must be <= 100').default(20),
   offset: z.coerce.number().int('offset must be an integer').min(0, 'offset must be >= 0').default(0),
 });
 
+// checking the simulation id
 export const simulationIdParamSchema = z.object({
   id: z.string().uuid('id must be a valid UUID'),
 });
 
+// freezing the entity and its nested objects
 function deepFreeze(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value);
@@ -125,29 +131,31 @@ function deepFreeze(value) {
  */
 
 /**
- * Builds a frozen domain entity from already-validated fields.
- * @returns {Simulation}
+ * Domain entity built from already-validated fields. Frozen after construction.
+ * @implements {Simulation}
  */
-export function createSimulation({
-  id,
-  label = null,
-  algorithm,
-  diskSize,
-  initialHead,
-  direction = null,
-  requests,
-  result,
-  createdAt,
-}) {
-  return deepFreeze({
+export class Simulation {
+  // setting and freezing the entity data
+  constructor({
     id,
-    label,
+    label = null,
     algorithm,
     diskSize,
     initialHead,
-    direction,
-    requests: [...requests],
+    direction = null,
+    requests,
     result,
     createdAt,
-  });
+  }) {
+    this.id = id;
+    this.label = label;
+    this.algorithm = algorithm;
+    this.diskSize = diskSize;
+    this.initialHead = initialHead;
+    this.direction = direction;
+    this.requests = [...requests];
+    this.result = result;
+    this.createdAt = createdAt;
+    deepFreeze(this);
+  }
 }

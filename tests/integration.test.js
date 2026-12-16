@@ -2,16 +2,16 @@ import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
 import { applyMigrations } from '../src/db/migrate.js';
-import { createSimulationRepository } from '../src/modules/simulation/simulation.repository.js';
-import { createSimulationService } from '../src/modules/simulation/simulation.service.js';
+import { SimulationRepository } from '../src/modules/simulation/simulation.repository.js';
+import { SimulationService } from '../src/modules/simulation/simulation.service.js';
 import { ALGORITHM, DIRECTION } from '../src/modules/simulation/simulation.entity.js';
 
 function setup() {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   applyMigrations(db);
-  const repository = createSimulationRepository(db);
-  const service = createSimulationService({ repository });
+  const repository = new SimulationRepository(db);
+  const service = new SimulationService({ repository });
   return { db, repository, service };
 }
 
